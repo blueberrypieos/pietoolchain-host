@@ -41,15 +41,20 @@
 #
 # SYSROOT is debian/build/sysroot: the SDK, linked, with the headers,
 # libraries, pkg-config files and frameworks of those packages copied over
-# it. With none, SYSROOT is the SDK itself. PIE_PKG_CONFIG is the target's
+# it. The SDK's own symlinks, such as a framework's Headers and
+# Versions/Current, keep their targets, so they lead into SYSROOT, and a
+# package's files under such a link land where it leads. With none,
+# SYSROOT is the SDK itself. PIE_PKG_CONFIG is the target's
 # pkg-config. It reads only SYSROOT's .pc files and prefixes their paths
 # with SYSROOT. The build machine's own pkg-config is left as it is, for the
 # build's native tools.
 #
 # MESON_CROSS and CMAKE_TOOLCHAIN are a meson cross file and a CMake
 # toolchain file for the target, with the compilers, BASE_CFLAGS, SYSROOT
-# and PIE_PKG_CONFIG. PATH has install_name_tool and otool by those names,
-# for meson's install step.
+# and PIE_PKG_CONFIG. PATH has install_name_tool, strip, nmedit, vtool and
+# otool by those names, for meson's install step and the recipes. The first
+# four, STRIP and CMake's install_name_tool and strip rewrite the ad-hoc code
+# signature of each file they change.
 #
 # The build target runs the recipe's install target into debian/build/root.
 # The binary target packages that root as the packages debian/control
@@ -93,10 +98,10 @@ JOBS := $(or $(patsubst parallel=%,%,$(filter parallel=%,$(DEB_BUILD_OPTIONS))),
 CC      := $(TOOLCHAIN)/bin/clang
 CXX     := $(TOOLCHAIN)/bin/clang++
 LIBTOOL := $(TOOLCHAIN)/prefix/bin/aarch64-apple-darwin-libtool
-STRIP   := $(TOOLCHAIN)/prefix/bin/aarch64-apple-darwin-strip
+STRIP   := $(TOOLCHAIN)/libexec/strip
 NM      := $(TOOLCHAIN)/prefix/bin/aarch64-apple-darwin-nm
 PIE     := $(W)/pie
-export PATH := $(TOOLCHAIN)/bin:$(TOOLCHAIN)/prefix/bin:$(PIE)/bin:$(PATH)
+export PATH := $(TOOLCHAIN)/bin:$(TOOLCHAIN)/prefix/bin:$(PIE)/bin:$(TOOLCHAIN)/libexec:$(PATH)
 
 # The darwin-arm64 packages the build depends on, unpacked by pie-cross-deps.
 PIE_CROSS_ROOT ?= /var/lib/pietoolchain/cross-root
@@ -173,7 +178,7 @@ set(CMAKE_AR "$(TOOLCHAIN)/prefix/bin/aarch64-apple-darwin-ar")
 set(CMAKE_RANLIB "$(TOOLCHAIN)/prefix/bin/aarch64-apple-darwin-ranlib")
 set(CMAKE_STRIP "$(STRIP)")
 set(CMAKE_NM "$(NM)")
-set(CMAKE_INSTALL_NAME_TOOL "$(TOOLCHAIN)/prefix/bin/aarch64-apple-darwin-install_name_tool")
+set(CMAKE_INSTALL_NAME_TOOL "$(TOOLCHAIN)/libexec/install_name_tool")
 set(CMAKE_OTOOL "$(TOOLCHAIN)/prefix/bin/aarch64-apple-darwin-otool")
 set(CMAKE_C_FLAGS_INIT "$(filter-out -Os -g,$(BASE_CFLAGS))")
 set(CMAKE_CXX_FLAGS_INIT "$(filter-out -Os -g,$(BASE_CFLAGS))")
@@ -219,17 +224,21 @@ endif
 ifneq ($(PIE_CROSS),)
 	mkdir -p $(W)/sysroot
 	cp -as $(SDK)/. $(W)/sysroot/
+	cd $(SDK) && find . -type l -exec sh -c \
+		'for l; do cp -aT --remove-destination "$$l" "$$0/$$l" || exit 1; done' $(W)/sysroot {} +
 	set -e; for d in $(PIE_SYSROOT_DIRS); do \
 		[ -d "$(PIE_CROSS_ROOT)/$$d" ] || continue; \
 		mkdir -p "$(W)/sysroot/$$d"; \
-		cp -a --remove-destination "$(PIE_CROSS_ROOT)/$$d/." "$(W)/sysroot/$$d/"; \
+		tar -C "$(PIE_CROSS_ROOT)/$$d" -cf $(W)/sysroot.tar .; \
+		tar -C "$(W)/sysroot/$$d" --keep-directory-symlink -xpf $(W)/sysroot.tar; \
 	done
+	rm -f $(W)/sysroot.tar
 endif
 	$(file >$(PIE_PKG_CONFIG),$(PIE_PKG_CONFIG_SH))
 	chmod 755 $(PIE_PKG_CONFIG)
 	$(file >$(MESON_CROSS),$(PIE_MESON_CROSS_INI))
 	$(file >$(CMAKE_TOOLCHAIN),$(PIE_CMAKE_TOOLCHAIN_FILE))
-	ln -sf $(TOOLCHAIN)/prefix/bin/aarch64-apple-darwin-install_name_tool $(PIE)/bin/install_name_tool
+	ln -sf $(TOOLCHAIN)/libexec/install_name_tool $(PIE)/bin/install_name_tool
 	ln -sf $(TOOLCHAIN)/prefix/bin/aarch64-apple-darwin-otool $(PIE)/bin/otool
 	touch $@
 

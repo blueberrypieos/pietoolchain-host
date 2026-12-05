@@ -51,6 +51,7 @@ Files-Included:
  toolchain/kernel/kextplist.py
  toolchain/kernel/make-sdk.sh
  toolchain/kernel/mksystemkext.sh
+ toolchain/libexec/*
  toolchain/mig/hostinc/mach/boolean.h
  toolchain/mig/hostinc/mach/kern_return.h
  toolchain/mig/hostinc/mach/message.h

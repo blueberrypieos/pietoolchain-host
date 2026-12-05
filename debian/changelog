@@ -1,3 +1,14 @@
+pietoolchain-host (0.3.3) resolute; urgency=medium
+
+  * rules.mk gives meson and CMake an install_name_tool that rewrites
+    the ad-hoc code signature of the file it changes.
+  * strip, nmedit and vtool do the same. They are on ports' PATH, and
+    STRIP and the meson and CMake files name this strip.
+  * SYSROOT keeps the SDK's symlinks with their own targets, so
+    framework aliases lead to the headers that -dev packages add.
+
+ -- Maxwell <maxwell@blueberrypieos.com>  Sat, 05 Dec 2026 00:52:28 +0000
+
 pietoolchain-host (0.3.2) resolute; urgency=medium
 
   * The transitional pietoolchain package is gone. Install

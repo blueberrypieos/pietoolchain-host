@@ -47,7 +47,7 @@ endif
 
 override_dh_auto_install-arch:
 	install -d $(L)/prefix/bin $(L)/prefix/libexec debian/pietoolchain-host/usr/share/pietoolchain
-	cp -a toolchain/bin $(L)/
+	cp -a toolchain/bin toolchain/libexec $(L)/
 	cp -P $(B)/prefix/bin/aarch64-apple-darwin-* $(B)/prefix/bin/mig $(L)/prefix/bin/
 	cp $(B)/prefix/libexec/migcom $(L)/prefix/libexec/
 	ln -s ../../bin/cc $(L)/prefix/bin/cc

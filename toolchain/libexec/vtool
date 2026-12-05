@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The Blueberry Pie OS Authors
+#
+# usage: vtool [-arch ARCH] COMMAND... [-replace] [-output OUT] FILE
+#   aarch64-apple-darwin-vtool, then cs-rehash OUT
+t=$(dirname "$(dirname "$(readlink -f "$0")")")
+p=$t/prefix/bin/aarch64-apple-darwin-vtool
+w="$p warning: code signature will be invalid for "
+"$p" "$@" 2> >(W=$w awk 'index($0, ENVIRON["W"]) != 1' >&2)
+rc=$?
+wait $!
+[ "$rc" = 0 ] || exit "$rc"
+out=
+while [ $# -gt 0 ]; do
+	n=0
+	case "$1" in
+		-) break ;;
+		-o|-output) out=$2; n=1 ;;
+		-arch|-remove-build-version|-set-source|-set-source-version) n=1 ;;
+		-remove-build-tool|-remove-tool|-tool) n=2 ;;
+		-set-tool|-set-build-tool|-set-build|-set-build-version|-set-version-min) n=3 ;;
+	esac
+	[ $# -gt "$n" ] || break
+	shift $((n + 1))
+done
+case "$out" in
+	'') ;;
+	/*) exec python3 -I "$t/libexec/cs-rehash" "$out" ;;
+	*) exec python3 -I "$t/libexec/cs-rehash" "./$out" ;;
+esac

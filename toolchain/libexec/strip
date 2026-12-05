@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The Blueberry Pie OS Authors
+#
+# usage: strip [OPTION]... [-o OUT] FILE...
+#   aarch64-apple-darwin-strip, then cs-rehash OUT or each FILE
+t=$(dirname "$(dirname "$(readlink -f "$0")")")
+p=$t/prefix/bin/aarch64-apple-darwin-strip
+w="$p: warning: changes being made to the file will invalidate the code signature in: "
+"$p" "$@" 2> >(W=$w awk 'index($0, ENVIRON["W"]) != 1' >&2)
+rc=$?
+wait $!
+[ "$rc" = 0 ] || exit "$rc"
+out=
+files=()
+while [ $# -gt 0 ]; do
+	case "$1" in
+		-) shift; files+=("$@"); break ;;
+		-o) out=$2; shift ;;
+		-s|-R|-d|-arch) shift ;;
+		-*) ;;
+		*) files+=("$1") ;;
+	esac
+	shift
+done
+[ -z "$out" ] || files=("$out")
+for i in "${!files[@]}"; do
+	case "${files[i]}" in
+		/*) ;;
+		*) files[i]=./${files[i]} ;;
+	esac
+done
+[ ${#files[@]} = 0 ] || exec python3 -I "$t/libexec/cs-rehash" "${files[@]}"
