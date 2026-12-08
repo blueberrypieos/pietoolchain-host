@@ -1,3 +1,12 @@
+pietoolchain-host (0.3.4) resolute; urgency=medium
+
+  * ld64 -entitlements puts a plist in the ad hoc signature.
+  * A tool in tools.mk may name its entitlements. The package lists the
+    tool's cdhash in /usr/lib/blueberry-pie-os/trustcache.d.
+  * pie-cdhash prints a binary's cdhash.
+
+ -- Maxwell <maxwell@blueberrypieos.com>  Mon, 07 Dec 2026 23:30:00 +0000
+
 pietoolchain-host (0.3.3) resolute; urgency=medium
 
   * rules.mk gives meson and CMake an install_name_tool that rewrites

@@ -7,6 +7,11 @@
 # _FLAGS, _LIBS and _MANS), and then this file. This file builds
 # $(OBJ)/bin/<tool> for each tool and installs it in $(ROOT)/<_DIR>.
 #
+# A tool's _ENTITLEMENTS names a plist in the tree. ld64 puts it in the
+# tool's ad hoc signature, and the tool's cdhash is listed in
+# /usr/lib/blueberry-pie-os/trustcache.d/<first package>. The kernel
+# honours the entitlements only of binaries whose cdhash is loaded.
+#
 # TOOLS_CFLAGS is added to every compile, and TOOLS_LDFLAGS to every link.
 # Sources can be .c, .cc or .cpp (C++, linked with libc++), .y (yacc) or
 # .l (lex) files; yacc and lex run on the build machine.
@@ -44,20 +49,25 @@ $(OBJ)/$(1)/%.o: $(OBJ)/$(1)/%.c
 	$(CC) $$(TOOLS_BASE_CFLAGS) $$($(1)_FLAGS) -I$$(dir $$(patsubst $(OBJ)/$(1)/%,$(SRCROOT)/%,$$<)) \
 		-I$$(dir $$<) -c $$< -o $$@
 # C++ tools are linked with clang++, against libc++.
-$(OBJ)/bin/$(1): $$($(1)_OBJS)
+$(OBJ)/bin/$(1): $$($(1)_OBJS) $$(addprefix $(SRCROOT)/,$$($(1)_ENTITLEMENTS))
 	@mkdir -p $$(dir $$@)
-	$$(if $$(filter %.cc %.cpp,$$($(1)_SRCS)),$(CXX),$(CC)) $(BASE_LDFLAGS) $$^ $$($(1)_LIBS) \
+	$$(if $$(filter %.cc %.cpp,$$($(1)_SRCS)),$(CXX),$(CC)) $(BASE_LDFLAGS) \
+		$$(filter-out $$(addprefix $(SRCROOT)/,$$($(1)_ENTITLEMENTS)),$$^) $$($(1)_LIBS) \
+		$$(if $$($(1)_ENTITLEMENTS),-Wl$$(pie_comma)-entitlements$$(pie_comma)$(SRCROOT)/$$($(1)_ENTITLEMENTS)) \
 		$(TOOLS_LDFLAGS) -o $$@
 endef
 $(foreach t,$(TOOLS),$(eval $(call tool_rules,$(t))))
 
 TOOL_BINS := $(foreach t,$(TOOLS),$(OBJ)/bin/$(t))
+TOOLS_ENTITLED := $(foreach t,$(TOOLS),$(if $($(t)_ENTITLEMENTS),$(t)))
+PIE_TRUSTCACHE_DIR := usr/lib/blueberry-pie-os/trustcache.d
 
 # Install each tool in its directory (with its MODE, if it is setuid or
 # setgid). Then create the LINKS (SOURCE:LINK pairs, both relative to the
 # root) as hard links. Then install the man pages of the tools and of the
 # project (_MANS and MANS, each path:manN with the path relative to the
-# project) in /usr/share/man/manN.
+# project) in /usr/share/man/manN. Last, list the cdhashes of the tools
+# that have entitlements.
 install-tools: $(TOOL_BINS)
 	set -e; $(foreach t,$(TOOLS),install -d $(ROOT)/$($(t)_DIR); \
 		install -m $(or $($(t)_MODE),755) $(OBJ)/bin/$(t) $(ROOT)/$($(t)_DIR)/;)
@@ -66,6 +76,9 @@ install-tools: $(TOOL_BINS)
 	set -e; $(foreach m,$(foreach t,$(TOOLS),$($(t)_MANS)) $(MANS),install -d \
 		$(ROOT)/usr/share/man/$(lastword $(subst :, ,$(m))); install -m 644 \
 		$(SRCROOT)/$(firstword $(subst :, ,$(m))) $(ROOT)/usr/share/man/$(lastword $(subst :, ,$(m)))/;)
+	$(if $(TOOLS_ENTITLED),install -d $(ROOT)/$(PIE_TRUSTCACHE_DIR))
+	$(if $(TOOLS_ENTITLED),pie-cdhash $(foreach t,$(TOOLS_ENTITLED),$(ROOT)/$($(t)_DIR)/$(t)) \
+		> $(ROOT)/$(PIE_TRUSTCACHE_DIR)/$(PIE_PACKAGE))
 
 # Keep the yacc and lex output after the build, instead of deleting it as
 # intermediate files.
