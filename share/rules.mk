@@ -64,7 +64,10 @@
 # nothing stops the build. Every package gets Darwin's file system layout:
 # /etc, /tmp and /var move under /private, the files in /etc become
 # conffiles, debian/copyright is installed in /usr/share/doc/P, and every
-# file is owned by root.
+# file is owned by root. debian/P.preinst, P.postinst, P.prerm and P.postrm
+# become P's maintainer scripts, mode 755, and debian/P.triggers its
+# triggers file, mode 644. A file the recipe put in the root's DEBIAN must
+# be the same as the one in debian/.
 #
 # For reproducible builds, the compiler maps the tree's paths to
 # /usr/src/pie (PIE_REPRODUCIBLE); ld64 records its debug map relative to
@@ -267,6 +270,13 @@ binary-arch: build-arch
 			if [ -e $$d/$$x ]; then mkdir -p $$d/private; mv $$d/$$x $$d/private/$$x; fi; \
 		done; \
 		install -D -m 644 debian/copyright $$d/usr/share/doc/$$p/copyright; \
+		for s in preinst postinst prerm postrm triggers; do \
+			[ -f debian/$$p.$$s ] || continue; \
+			if [ -e $$d/DEBIAN/$$s ] && ! cmp -s debian/$$p.$$s $$d/DEBIAN/$$s; then \
+				echo "rules.mk: debian/$$p.$$s differs from the root's DEBIAN/$$s" >&2; exit 1; fi; \
+			m=755; [ $$s = triggers ] && m=644; \
+			install -m $$m debian/$$p.$$s $$d/DEBIAN/$$s; \
+		done; \
 		if [ -d $$d/private/etc ]; then \
 			(cd $$d && find private/etc -type f -printf '/%p\n' | sort > DEBIAN/conffiles); fi; \
 		chmod -R go-w $$d; \

@@ -1,3 +1,10 @@
+pietoolchain-host (0.3.5) resolute; urgency=medium
+
+  * rules.mk installs debian/P.preinst, P.postinst, P.prerm, P.postrm
+    and P.triggers in package P.
+
+ -- Maxwell <maxwell@blueberrypieos.com>  Sat, 19 Dec 2026 21:00:00 +0000
+
 pietoolchain-host (0.3.4) resolute; urgency=medium
 
   * ld64 -entitlements puts a plist in the ad hoc signature.
