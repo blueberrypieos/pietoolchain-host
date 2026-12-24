@@ -19,7 +19,10 @@ usage: kextcheck.py [-L DIR]... EXECUTABLE INFO.PLIST SYSTEM.KEXT...
 - Every symbol it leaves undefined is exported by a library named in its
   Info.plist's OSBundleLibraries: an interface kext in a System.kext
   (mksystemkext.sh), checked against each one given (one per
-  SoC kernel), or a kext in a -L directory (its executable's symbols).
+  SoC kernel), or a kext in a -L directory (the external symbols its
+  executable defines, but not _kmod_info and the new and delete operators,
+  which kxld makes private). An interface kext lists its exports as
+  undefined.
   Only direct libraries count, as with kxld. The exception: virtual
   methods that a C++ class inherits, named only by its vtable's slots,
   which kxld takes from the superclass's vtable in the kernel instead
@@ -42,7 +45,8 @@ DYLD_COMMANDS = {
 }
 ARM64_RELOC_UNSIGNED = 0
 VM_PROT_WRITE, VM_PROT_EXECUTE = 2, 4
-N_STAB, N_TYPE, N_EXT, N_UNDF = 0xE0, 0x0E, 0x01, 0x0
+N_STAB, N_PEXT, N_TYPE, N_EXT, N_UNDF, N_ABS, N_SECT = 0xE0, 0x10, 0x0E, 0x01, 0x0, 0x2, 0xE
+PRIVATE = {"_kmod_info", "__Znwm", "__Znam", "__ZdlPv", "__ZdaPv"}
 
 
 class MachO:
@@ -193,14 +197,16 @@ def main(argv):
         exported = set()
         for lib in libraries:
             if lib in plugins:
-                lexe = plugins[lib][1]
+                lexe, interface = plugins[lib][1], True
             elif lib in others:
-                lexe = others[lib][1]
+                lexe, interface = others[lib][1], False
             else:
                 errors.append(f"library {lib} is in neither {system} nor the -L directories")
                 continue
             if lexe:
-                exported |= {n for n, t, _, _ in MachO(lexe).symbols() if not t & N_STAB}
+                exported |= {n for n, t, _, _ in MachO(lexe).symbols() if not t & N_STAB
+                             and (interface or t & (N_EXT | N_PEXT) == N_EXT
+                                  and t & N_TYPE in (N_ABS, N_SECT) and n not in PRIVATE)}
         missing = [s for s in undefined if s not in exported and s not in inherited]
         for s in missing:
             errors.append(f"undefined symbol {s} is exported by none of its OSBundleLibraries ({system})")

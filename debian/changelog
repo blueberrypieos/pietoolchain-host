@@ -1,3 +1,17 @@
+pietoolchain-host (0.3.6) resolute; urgency=medium
+
+  * ld64 sets the reserved bits of an import with a 64-bit addend to zero,
+    so linking the same files again gives the same library.
+  * ld64 links Objective-C code with relative method lists, and merges
+    categories into their classes.
+  * pie-cross-deps downloads the packages apt chose, also when another
+    archive has the same version. It downloads upgrades too, and works
+    when nothing is left to download.
+  * kextcheck.py counts only the symbols that the kernel can link to as
+    the exports of a library kext.
+
+ -- Maxwell <maxwell@blueberrypieos.com>  Thu, 24 Dec 2026 04:52:11 +0000
+
 pietoolchain-host (0.3.5) resolute; urgency=medium
 
   * rules.mk installs debian/P.preinst, P.postinst, P.prerm, P.postrm

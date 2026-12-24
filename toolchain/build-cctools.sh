@@ -42,7 +42,7 @@ cat > "$BUILD/apsl-notice.c" <<'EOF'
 __attribute__((used)) const char pietoolchain_apsl_notice[] =
 	"This program contains Covered Code under the Apple Public Source License 2.0. "
 	"Its Source Code is available under that License from "
-	"https://github.com/blueberrypieos/pietoolchain and its cctools-port and "
+	"https://github.com/blueberrypieos/pietoolchain-host and its cctools-port and "
 	"apple-libdispatch submodules.";
 EOF
 "$CC" -O2 -g0 -c "$BUILD/apsl-notice.c" -o "$BUILD/apsl-notice.o"

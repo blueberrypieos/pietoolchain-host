@@ -32,7 +32,7 @@ cat > apsl-notice.c <<'NOTICE'
 __attribute__((used)) const char pietoolchain_apsl_notice[] =
 	"This program contains Covered Code under the Apple Public Source License 2.0. "
 	"Its Source Code is available under that License from "
-	"https://github.com/blueberrypieos/pietoolchain and its bootstrap_cmds submodule.";
+	"https://github.com/blueberrypieos/pietoolchain-host and its bootstrap_cmds submodule.";
 NOTICE
 
 SOURCES="error global header mig routine server statement string type user utils"
