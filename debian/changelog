@@ -1,3 +1,13 @@
+pietoolchain-host (0.3.7) resolute; urgency=medium
+
+  * pie-cross-deps takes the version that a dependency names with
+    (= VERSION), also when the archive has a newer one.
+  * pie-cross-deps stops when a target's package comes from an archive
+    that has no packages for the target. It refuses invalid package names,
+    and names a failed lookup and a version that no archive has.
+
+ -- Maxwell <maxwell@blueberrypieos.com>  Thu, 24 Dec 2026 22:12:21 +0000
+
 pietoolchain-host (0.3.6) resolute; urgency=medium
 
   * ld64 sets the reserved bits of an import with a 64-bit addend to zero,

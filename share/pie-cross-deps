@@ -16,19 +16,26 @@ Build-Depends are split in two:
   darwin-arm64 packages the build machine has. They are downloaded from
   the archives that the apt preferences choose and unpacked into
   PIE_CROSS_ROOT, by default /var/lib/pietoolchain/cross-root, where
-  rules.mk finds them.
+  rules.mk finds them. If apt can't resolve them with the newest versions,
+  it tries again without the other versions of each package that a
+  relation (= VERSION) names. That covers the Build-Depends first, then
+  the Depends of those packages, one level at a time. A relation with
+  alternatives, an architecture list or a build profile is left to apt.
+  Each package must be a darwin-arm64 one, or come from a repository that
+  has darwin-arm64 packages.
 - The build machine's: the rest, installed with apt-get satisfy.
 
 The ports' repository must be an apt source for darwin-arm64.
 """
-import glob, os, re, shutil, subprocess, sys, tempfile
+import glob, os, re, shlex, shutil, subprocess, sys, tempfile
 
+NAME = r"[a-z0-9][a-z0-9+.-]*"
+VERSION = r"(?:[0-9]+:)?[0-9][A-Za-z0-9.+~-]*"
 ROOT = os.environ.get("PIE_CROSS_ROOT", "/var/lib/pietoolchain/cross-root")
 ARCH = "darwin-arm64"
 
 
-def control_fields(path):
-    text = open(path).read()
+def control_fields(text):
     src = re.split(r"\n\s*\n", text.strip())[0]
     fields, last = {}, None
     for line in src.splitlines():
@@ -40,10 +47,14 @@ def control_fields(path):
     return fields
 
 
-def relations(fields):
+def relations(fields, restricted=True):
+    """The build dependencies, without architecture lists and build
+    profiles; with restricted=False, only those that have none."""
     rels = []
     for f in ("Build-Depends", "Build-Depends-Arch", "Build-Depends-Indep"):
         for r in fields.get(f, "").split(","):
+            if not restricted and re.search(r"[\[<]", re.sub(r"\([^)]*\)", "", r)):
+                continue
             r = re.sub(r"\[[^]]*\]|<[^>]*>", "", r).strip()
             if r:
                 rels.append(re.sub(r"\s+", " ", r))
@@ -51,7 +62,20 @@ def relations(fields):
 
 
 def first_name(rel):
-    return re.split(r"[\s(|]", rel.split("|")[0].strip())[0]
+    name = re.split(r"[\s(|]", rel.split("|")[0].strip())[0]
+    if not re.fullmatch(NAME + "(?::[a-z0-9-]+)?", name):
+        sys.exit("pie-cross-deps: %r in the build dependency %r is no package name" % (name, rel))
+    return name
+
+
+def apt_cache_show(name, *options):
+    """The fields of each package called NAME. No such package is no error."""
+    p = subprocess.run(["apt-cache", "show"] + list(options) + [name], capture_output=True, text=True,
+                       env=dict(os.environ, LC_ALL="C"))
+    if p.returncode and "E: No packages found" not in p.stderr.splitlines():
+        sys.exit("pie-cross-deps: apt-cache show %s failed:\n%s" % (name, p.stderr))
+    pars = [control_fields(par) for par in re.split(r"\n\s*\n", p.stdout) if par.strip()]
+    return [par for par in pars if par.get("Package") == name.split(":")[0]]
 
 
 def target_apt(state):
@@ -63,14 +87,9 @@ def target_apt(state):
 def native_tool(name):
     """Whether the build machine's NAME satisfies a dependency for any
     architecture: Multi-Arch: foreign, or Architecture: all."""
-    out = subprocess.run(["apt-cache", "show", "--no-all-versions", name],
-                         capture_output=True, text=True).stdout
-    for par in out.split("\n\n"):
-        if re.search(r"^Architecture: %s$" % ARCH, par, re.M):
-            continue
-        if re.search(r"^Multi-Arch: foreign$", par, re.M) or re.search(r"^Architecture: all$", par, re.M):
-            return True
-    return False
+    return any(par.get("Architecture") != ARCH and
+               (par.get("Multi-Arch") == "foreign" or par.get("Architecture") == "all")
+               for par in apt_cache_show(name, "--no-all-versions"))
 
 
 def has_target(name, state):
@@ -81,9 +100,96 @@ def has_target(name, state):
         return False
     if native_tool(name):
         return False
-    out = subprocess.run(["apt-cache", "show", "--no-all-versions", "%s:%s" % (name, ARCH)],
-                         capture_output=True, text=True).stdout
-    return bool(re.search(r"^Architecture: %s$" % ARCH, out, re.M))
+    return any(par.get("Architecture") == ARCH
+               for par in apt_cache_show("%s:%s" % (name, ARCH), "--no-all-versions"))
+
+
+def equal(version, other):
+    return subprocess.run(["dpkg", "--compare-versions", version, "eq", other]).returncode == 0
+
+
+def exact_versions(rels, state, exact, missing):
+    """Add the packages that RELS name with (= VERSION) to EXACT, each with
+    its other versions. Return the relations of the Depends of the packages
+    added. Add a line to MISSING for a version that no archive has."""
+    more = []
+    for rel in rels:
+        m = re.fullmatch(r"(%s)(?::(any|%s))?\s*\(\s*=\s*(%s)\s*\)" % (NAME, ARCH, VERSION), rel.strip())
+        if not m or m[1] in exact:
+            continue
+        pars = apt_cache_show("%s:%s" % (m[1], ARCH), *target_apt(state))
+        versions = {par["Version"] for par in pars}
+        asked = {v for v in versions if equal(v, m[3])}
+        if not asked:
+            if versions:
+                missing.append("pie-cross-deps: no archive has %s %s, only %s\n"
+                               % (m[1], m[3], ", ".join(sorted(versions))))
+            continue
+        exact[m[1]] = sorted(versions - asked)
+        for par in pars:
+            if par["Version"] in asked:
+                more += [r for f in ("Pre-Depends", "Depends") for r in par.get(f, "").split(",")]
+    return more
+
+
+def without_others(exact, tmp):
+    """apt options that exclude the other versions of the packages in EXACT.
+    They only take versions away, so what the apt preferences exclude stays
+    excluded."""
+    old = subprocess.run(["apt-config", "shell", "F", "Dir::Etc::preferences/f"],
+                         capture_output=True, text=True, check=True).stdout
+    old = "".join(shlex.split(old)).partition("=")[2]
+    path = os.path.join(tmp, "preferences")
+    with open(path, "w") as f:
+        for name, others in exact.items():
+            for version in others:
+                f.write("Package: %s:%s\nPin: version %s\nPin-Priority: -1\n\n" % (name, ARCH, version))
+        if os.path.isfile(old):
+            f.write(open(old).read())
+    return ["-o", "Dir::Etc::preferences=" + path]
+
+
+def resolve(target, state, tmp, plain):
+    """The apt-get command that satisfies TARGET, and what it would install.
+    PLAIN are the relations of TARGET that may name exact versions."""
+    exact, missing, level = {}, [], plain
+    apt = ["apt-get"] + target_apt(state)
+    while True:
+        sim = subprocess.run(apt + ["-s", "-q", "--no-install-recommends", "satisfy", ", ".join(target)],
+                             capture_output=True, text=True)
+        if sim.returncode == 0:
+            return apt, sim.stdout
+        known = len(exact)
+        level = exact_versions(level, state, exact, missing)
+        if len(exact) == known:
+            sys.exit("pie-cross-deps: the target's build dependencies (%s) can't be satisfied:\n%s%s%s"
+                     % (", ".join(target), sim.stdout, sim.stderr, "".join(missing)))
+        apt = ["apt-get"] + target_apt(state) + without_others(exact, tmp)
+
+
+def repositories():
+    """The URI of each repository, and whether it has darwin-arm64 packages:
+    an index for darwin-arm64 or, without directories per architecture, an
+    index that lists such a package."""
+    out = subprocess.run(["apt-get", "indextargets", "--format", "$(ARCHITECTURE)|$(REPO_URI)|$(FILENAME)",
+                          "Created-By: Packages"], capture_output=True, text=True, check=True).stdout
+    found = {}
+    for line in out.splitlines():
+        arch, uri, path = line.split("|", 2)
+        if arch.startswith("$"):
+            index = subprocess.run(["/usr/lib/apt/apt-helper", "cat-file", path], capture_output=True,
+                                   text=True, check=True).stdout
+            arch = ARCH if re.search(r"^Architecture: %s$" % ARCH, index, re.M) else ""
+        uri = uri.rstrip("/") + "/"
+        found[uri] = found.get(uri, False) or arch == ARCH
+    return found
+
+
+def from_target(uri, found):
+    """Whether the file at URI is from a repository with darwin-arm64
+    packages. A repository can lie in a folder of another one: the longest
+    URI counts."""
+    return found.get(max((u for u in found if uri.startswith(u)), key=len, default=None), False)
 
 
 def provider(par):
@@ -102,7 +208,8 @@ def provider(par):
 
 def main():
     d = sys.argv[1] if len(sys.argv) > 1 else "."
-    rels = relations(control_fields(os.path.join(d, "debian", "control")))
+    fields = control_fields(open(os.path.join(d, "debian", "control")).read())
+    rels = relations(fields)
     tmp = tempfile.mkdtemp()
     os.chmod(tmp, 0o755)
     try:
@@ -124,26 +231,32 @@ def main():
         os.makedirs(ROOT)
         if not target:
             return
-        sim = subprocess.run(["apt-get"] + target_apt(state) + ["-s", "-q", "--no-install-recommends",
-                             "satisfy", ", ".join(target)], capture_output=True, text=True)
-        if sim.returncode:
-            sys.exit("pie-cross-deps: the target's build dependencies (%s) can't be satisfied:\n%s%s"
-                     % (", ".join(target), sim.stdout, sim.stderr))
-        pkgs = re.findall(r"^Inst (\S+) (?:\[\S+\] )?\((\S+) ", sim.stdout, re.M)
+        apt, sim = resolve(target, state, tmp, [r for r in relations(fields, False) if r in target])
+        pkgs = re.findall(r"^Inst (\S+) (?:\[\S+\] )?\((\S+) ", sim, re.M)
         chosen = {n.split(":")[0]: v for n, v in pkgs}
         if not chosen:
             return
-        subprocess.run(["apt-get"] + target_apt(state) + ["download", "-q"]
-                       + ["%s:%s" % (n, ARCH) for n in chosen], cwd=tmp, check=True)
+        names = ["%s:%s" % (n, ARCH) for n in chosen]
+        out = subprocess.run(apt + ["download", "--print-uris"] + names, cwd=tmp, capture_output=True,
+                             text=True, check=True).stdout
+        uris = {f: uri for uri, f in re.findall(r"^'([^']+)' (\S+) ", out, re.M)}
+        subprocess.run(apt + ["download", "-q"] + names, cwd=tmp, check=True)
+        found, debs = repositories(), []
         for deb in sorted(glob.glob(os.path.join(tmp, "*.deb"))):
-            info = subprocess.run(["dpkg-deb", "-f", deb, "Package", "Version"], capture_output=True,
-                                  text=True, check=True).stdout.split()
+            info = subprocess.run(["dpkg-deb", "-f", deb, "Package", "Version", "Architecture"],
+                                  capture_output=True, text=True, check=True).stdout.split()
             if chosen.pop(info[1], None) != info[3]:
                 sys.exit("pie-cross-deps: apt chose another version than %s %s" % (info[1], info[3]))
-            subprocess.run(["dpkg-deb", "-x", deb, ROOT], check=True)
-            print("pie-cross-deps: %s %s (%s) unpacked in %s" % (info[1], info[3], ARCH, ROOT))
+            uri = uris.get(os.path.basename(deb), "")
+            if info[5] != ARCH and (info[5] != "all" or not from_target(uri, found)):
+                sys.exit("pie-cross-deps: %s %s (%s) is from %s, which has no %s packages"
+                         % (info[1], info[3], info[5], uri or "an unknown archive", ARCH))
+            debs.append((deb, info[1], info[3]))
         if chosen:
             sys.exit("pie-cross-deps: not downloaded: " + ", ".join(sorted(chosen)))
+        for deb, name, version in debs:
+            subprocess.run(["dpkg-deb", "-x", deb, ROOT], check=True)
+            print("pie-cross-deps: %s %s (%s) unpacked in %s" % (name, version, ARCH, ROOT))
     finally:
         shutil.rmtree(tmp)
 
