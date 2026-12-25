@@ -59,7 +59,7 @@ endef
 $(foreach t,$(TOOLS),$(eval $(call tool_rules,$(t))))
 
 TOOL_BINS := $(foreach t,$(TOOLS),$(OBJ)/bin/$(t))
-TOOLS_ENTITLED := $(foreach t,$(TOOLS),$(if $($(t)_ENTITLEMENTS),$(t)))
+TOOLS_ENTITLED := $(strip $(foreach t,$(TOOLS),$(if $($(t)_ENTITLEMENTS),$(t))))
 PIE_TRUSTCACHE_DIR := usr/lib/blueberry-pie-os/trustcache.d
 
 # Install each tool in its directory (with its MODE, if it is setuid or

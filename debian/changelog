@@ -1,3 +1,10 @@
+pietoolchain-host (0.3.8) resolute; urgency=medium
+
+  * tools.mk builds a port with several programs when none of them names
+    its entitlements.
+
+ -- Maxwell <maxwell@blueberrypieos.com>  Fri, 25 Dec 2026 05:08:33 +0000
+
 pietoolchain-host (0.3.7) resolute; urgency=medium
 
   * pie-cross-deps takes the version that a dependency names with
